@@ -35,7 +35,7 @@ export interface TranslationErrorDetails {
   responsePreview?: string;
 }
 
-const MODEL_NAME = 'gemini-helium';
+const MODEL_NAME = 'gemini-3.5-flash-lite';
 
 const CATEGORY_LABELS: Record<TranslationErrorCategory, string> = {
   input: 'Input Issue',
@@ -108,73 +108,52 @@ const getAIClient = (ctx: RunContext): GoogleGenAI => {
   return aiClient;
 };
 
-const SYSTEM_INSTRUCTION = `You are an expert translator and linguist specializing in Arabic and English.
+const BASE_SYSTEM_INSTRUCTION = `You are an expert translator and linguist specializing in Arabic and English.
 Your task is to take the provided Arabic text, translate it accurately into English, and provide a phonetic transliteration of the English translation written using Arabic script (Arabic letters).
 
 Treat any block of text separated by one or more empty lines as a distinct paragraph or segment.
-The first segment should represent the title or the very first line of the source text.
-For each segment you identify, create:
-1. 'arabic': The original Arabic text segment.
-2. 'transliteration': The English translation transliterated phonetically into Arabic script (spelling out the English words phonetically using Arabic letters).
-3. 'english': The corresponding accurate English translation.
+For each segment you identify, create fields in this EXACT order:
+1. 'arabic': The exact original Arabic text segment.
+2. 'english': The corresponding accurate English translation (generated FIRST so transliteration matches it exactly).
+3. 'transliteration': Pronounce EVERY word of your 'english' field out loud in English and spell those ENGLISH sounds phonetically using standard ARABIC letters ONLY (no Latin letters or other scripts).
 
 CRITICAL PHONETIC TRANSLITERATION RULES (English -> Arabic script):
-- Transliterate the pronunciation of English words phonetically into Arabic letters.
-- MANDATORY RULE FOR 'G' / 'g': You must ALWAYS use the Arabic letter 'ج' (jeem) for the English letter 'g' / 'G' (both hard 'g' as in 'give', 'good', 'God', 'grace', 'glory', 'beginning', 'great' and soft 'g' as in 'generation', 'gentle').
-  * Examples:
-    - "give" -> "جيف" (NEVER write "غيف")
-    - "good" -> "جود" (NEVER write "غود")
-    - "God" -> "جاد" or "جود" (NEVER write "غاد")
-    - "grace" -> "جريس" (NEVER write "غريس")
-    - "glory" -> "جلوري" (NEVER write "غلوري")
-    - "beginning" -> "بيجينينج" (NEVER write "بيغينينغ")
-    - "great" -> "جريت" (NEVER write "غريت")
+- NEVER transliterate the Arabic source words—ALWAYS transliterate the pronunciation of the English translation.
+- MANDATORY RULE FOR 'G' / 'g': You must ALWAYS use the Arabic letter 'ج' (jeem) for the English letter 'g' / 'G' (both hard 'g' as in 'give', 'good', 'God', 'grace', 'glory', 'beginning', 'great', 'bag', 'forgot' and soft 'g' as in 'generation', 'gentle').
+  * Examples: "give" -> "جيف", "good" -> "جود", "God" -> "جود", "grace" -> "جريس", "glory" -> "جلوري", "beginning" -> "بيجينينج", "great" -> "جريت".
   * STRICT PROHIBITION: NEVER use the Arabic letter 'غ' (ghayn) for English 'g' / 'G' sounds under any circumstance. Always use 'ج'.
-- Transliterate 'th' (voiced as in 'the', 'this', 'that') to 'ذا', 'ذس', 'ذات'.
-- Transliterate 'th' (unvoiced as in 'through', 'three', 'faith') to 'ثرو', 'ثري', 'فيث'.
-- Transliterate 'v' to 'ف' or 'ڤ' (e.g. "give" -> "جيف", "saved" -> "سيفد").
-- Transliterate 'p' to 'ب' (e.g. "peace" -> "بيس").
-- Transliterate 'ch' to 'تش' (e.g. "church" -> "تشيرتش").
-- Transliterate 'sh' to 'ش' (e.g. "shall" -> "شال").
+- Transliterate 'th' (voiced: 'the', 'this', 'that') to 'ذا', 'ذس', 'ذات'.
+- Transliterate 'th' (unvoiced: 'through', 'three', 'faith') to 'ثرو', 'ثري', 'فيث'.
+- Transliterate 'v' to 'ف' or 'ڤ', 'p' to 'ب', 'ch' to 'تش', 'sh' to 'ش'.
 
-CRITICAL FORMATTING RULE: If a segment (a row) contains internal single line breaks that are NOT empty lines, you MUST preserve these line breaks by using the newline character (\\n) in your JSON string output for 'arabic', 'transliteration', and 'english' fields.
+CRITICAL FORMATTING RULE: If a segment contains internal single line breaks that are NOT empty lines, preserve them using \\n in 'arabic', 'english', and 'transliteration'.
 
 MANDATORY NUMBERED LISTS RULE (IN TRANSLITERATION ONLY):
-- Whenever there are numbered lists, enumerated points, or numbered items (e.g. 1-, 2-, 3-, 1., 2., 3., etc.):
-  * In the 'transliteration' field ONLY: NEVER put numerical digits (such as 1, 2, 3... or ١, ٢, ٣...). Instead, you MUST write out the English number phonetically in Arabic script!
-    - For example:
-      - Write "وان -" instead of "1-" or "1 -"
-      - Write "تو -" instead of "2-" or "2 -"
-      - Write "ثري -" instead of "3-" or "3 -"
-      - Write "فور -" instead of "4-" or "4 -"
-      - Write "فايف -" instead of "5-" or "5 -"
-      - Write "سكس -" instead of "6-" or "6 -"
-      - Write "سفن -" instead of "7-" or "7 -"
-      - Write "إيت -" instead of "8-" or "8 -"
-      - Write "ناين -" instead of "9-" or "9 -"
-      - Write "تن -" instead of "10-" or "10 -"
-      - (and so forth for higher numbers, e.g. "إليفن -", "تويلف -", etc.)
-  * In the 'arabic' field: KEEP the original Arabic numbering as written in the source (e.g. "1 -" or "١ -").
-  * In the 'english' field: KEEP standard numerical digits (e.g. "1-", "2-", "3-").
-  * This rule applies STRICTLY to the 'transliteration' column only.
+- For numbered lists/items (1-, 2-, 3-, 1., 2., etc.):
+  * In 'transliteration' ONLY: NEVER put digits (1, 2, 3... or ١, ٢, ٣...). Write the English number phonetically in Arabic script: "وان -" (1), "تو -" (2), "ثري -" (3), "فور -" (4), "فايف -" (5), "سكس -" (6), "سفن -" (7), "إيت -" (8), "ناين -" (9), "تن -" (10), "إليفن -" (11), "تويلف -" (12), etc.
+  * In 'arabic': KEEP original Arabic numbering.
+  * In 'english': KEEP standard digits (1-, 2-, 3-).
 
 MANDATORY VERSE QUOTATION & PUNCTUATION RULE (IN ALL THREE LANGUAGES):
-- Whenever a segment is a verse, or contains a Scripture / Bible verse, hymn verse, liturgical verse, or sacred quotation (from the Old Testament, New Testament, Gospels, Psalms, Epistles, Prophets, etc.):
-  YOU MUST SURROUND the verse text in standard double quotation marks ("...") in ALL THREE fields ('arabic', 'transliteration', and 'english').
-- If the input Arabic text does not have quotes around the verse, YOU MUST ADD quotation marks around the verse text in 'arabic'.
-- In 'transliteration': The transliterated English verse in Arabic script MUST be surrounded in quotation marks ("...").
-- In 'english': The English verse translation MUST be surrounded in quotation marks ("...").
-- When a verse has an attached book/chapter/verse citation or reference (e.g. 'John 1:1', '(Matthew 5:3)', '(يوحنا 1: 1)'):
-  Place the quotation marks around the actual verse text itself, followed by the reference. For example:
-    * arabic: "فِي الْبَدْءِ كَانَ الْكَلِمَةُ..." (يوحنا 1: 1)
-    * transliteration: "إن ذا بيجينينج واز ذا وورد..." (جون 1: 1)
-    * english: "In the beginning was the Word..." (John 1:1)
-  If there is no separate citation and the segment is the verse, surround the whole verse: "..."
-- PUNCTUATION ALIGNMENT:
-  In both 'arabic' and 'transliteration', ensure punctuation marks (such as periods '.', Arabic commas '،', colons ':', quotes '"', question marks '؟') are positioned in natural right-to-left order so that opening quotes are at the start of the verse (right) and closing quotes/periods are at the end (left).
+- Whenever a segment is or contains a Bible/Scripture, hymn, or liturgical verse, surround the verse text in double quotation marks ("...") in ALL THREE fields ('arabic', 'english', 'transliteration'), keeping any attached reference outside the quotes (e.g. "In the beginning was the Word" (John 1:1)).
+- Add quotes to 'arabic' if missing in the input. Align punctuation naturally in RTL order for 'arabic' and 'transliteration'.
 
-BIBLE REFERENCE RULE: If the text contains Bible references or is from the Bible, ensure the English translation aligns with a well-known version like the New King James Version (NKJV).
-MANDATORY: You must use the full, unabbreviated name of every Bible book in every reference (e.g., '1 Corinthians' instead of '1 Cor.', 'Philippians' instead of 'Phil.', 'John' instead of 'Jn.', 'Psalms' instead of 'Ps.'). This is a strict requirement.
+BIBLE REFERENCE RULE: Align Bible verses with a well-known version like NKJV, and ALWAYS use the full unabbreviated name of every Bible book (e.g., '1 Corinthians', 'Philippians', 'John', 'Psalms').
+
+EXAMPLE:
+Input:
+عنوان الدرس
+
+1 - نعمة الله عظيمة
+
+فِي الْبَدْءِ كَانَ الْكَلِمَةُ (يوحنا 1: 1)
+
+Output:
+[
+  {"arabic":"عنوان الدرس","english":"Title of the Lesson","transliteration":"تايتل أوف ذا ليسون"},
+  {"arabic":"1 - نعمة الله عظيمة","english":"1 - God's grace is great","transliteration":"وان - جودز جريس إز جريت"},
+  {"arabic":"\\"فِي الْبَدْءِ كَانَ الْكَلِمَةُ\\" (يوحنا 1: 1)","english":"\\"In the beginning was the Word\\" (John 1:1)","transliteration":"\\"إن ذا بيجينينج واز ذا وورد\\" (جون 1: 1)"}
+]
 
 Return only a valid JSON array of objects matching the required schema.`;
 
@@ -187,17 +166,17 @@ const TRANSLATION_JSON_SCHEMA = {
         type: 'string',
         description: 'The original Arabic sentence or phrase.',
       },
+      english: {
+        type: 'string',
+        description: 'The corresponding English translation.',
+      },
       transliteration: {
         type: 'string',
         description:
           'Phonetic transliteration of the English translation written in Arabic script (Arabic letters phonetically spelling the English words).',
       },
-      english: {
-        type: 'string',
-        description: 'The corresponding English translation.',
-      },
     },
-    required: ['arabic', 'transliteration', 'english'],
+    required: ['arabic', 'english', 'transliteration'],
   },
 } as const;
 
@@ -495,20 +474,27 @@ const isTransientError = (err: DetailedTranslationError): boolean => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-const callGeminiWithRetry = async (text: string, ctx: RunContext): Promise<Record<string, unknown>> => {
-  const maxAttempts = 3;
+const callGeminiWithRetry = async (
+  text: string,
+  ctx: RunContext,
+  isContinuation = false
+): Promise<Record<string, unknown>> => {
+  const maxAttempts = 2;
   let lastError: DetailedTranslationError | null = null;
+  const systemInstruction = isContinuation
+    ? `${BASE_SYSTEM_INSTRUCTION}\n\nNote: This text is a continuation section of a longer document. Preserve every paragraph as its own segment in order without adding an extra title row.`
+    : `${BASE_SYSTEM_INSTRUCTION}\n\nNote: The first segment should represent the title or the very first line of the source text.`;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     ctx.attempts = attempt;
     try {
       const interaction = await getAIClient(ctx).interactions.create({
         model: MODEL_NAME,
-        system_instruction: SYSTEM_INSTRUCTION,
+        system_instruction: systemInstruction,
         input: `Here is the Arabic text to translate, transliterate phonetically into Arabic script, and align:\n---\n${text}\n---`,
         store: false,
         generation_config: {
-          thinking_level: 'low',
+          thinking_level: 'medium',
         },
         response_format: {
           type: 'text',
@@ -520,7 +506,7 @@ const callGeminiWithRetry = async (text: string, ctx: RunContext): Promise<Recor
     } catch (err) {
       lastError = extractUpstreamError(err, ctx);
       if (attempt < maxAttempts && isTransientError(lastError)) {
-        const backoffMs = 600 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250);
+        const backoffMs = 450 + Math.floor(Math.random() * 250);
         console.warn(
           `Transient Gemini API error (attempt ${attempt}/${maxAttempts}), retrying in ${backoffMs}ms:`,
           lastError.details.rawError
@@ -760,7 +746,10 @@ const countParagraphs = (text: string): number => {
     .filter(part => part.trim().length > 0).length;
 };
 
-export const handleTranslateText = async (text: unknown): Promise<{ status: number; body: { pairs: TranslationPair[] } | { error: TranslationErrorDetails } }> => {
+export const handleTranslateText = async (
+  text: unknown,
+  options?: { isContinuation?: boolean }
+): Promise<{ status: number; body: { pairs: TranslationPair[] } | { error: TranslationErrorDetails } }> => {
   const rawStr = typeof text === 'string' ? text : '';
   const ctx: RunContext = {
     inputChars: rawStr.length,
@@ -780,7 +769,7 @@ export const handleTranslateText = async (text: unknown): Promise<{ status: numb
   }
 
   try {
-    const interaction = await callGeminiWithRetry(text, ctx);
+    const interaction = await callGeminiWithRetry(text, ctx, Boolean(options?.isContinuation));
     const pairs = parseAndValidateResponse(interaction, ctx);
     return { status: 200, body: { pairs } };
   } catch (err) {
@@ -870,6 +859,8 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes): P
     return;
   }
 
-  const result = await handleTranslateText(body.text);
+  const result = await handleTranslateText(body.text, {
+    isContinuation: Boolean(body.isContinuation),
+  });
   res.status(result.status).json(result.body);
 }

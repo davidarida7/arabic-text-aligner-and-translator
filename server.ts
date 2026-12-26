@@ -11,7 +11,9 @@ async function startServer() {
   app.use(express.json({ limit: '2mb' }));
 
   app.post('/api/translate', async (req, res) => {
-    const result = await handleTranslateText(req.body?.text);
+    const result = await handleTranslateText(req.body?.text, {
+      isContinuation: Boolean(req.body?.isContinuation),
+    });
     res.status(result.status).json(result.body);
   });
 

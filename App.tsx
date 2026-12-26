@@ -1,6 +1,7 @@
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { translateAndAlignText, TranslationError } from './services/geminiService';
+import type { TranslationProgress } from './services/geminiService';
 import { exportToWord } from './services/pdfService';
 import type { TranslationErrorCategory, TranslationErrorDetails, TranslationPair } from './types';
 
@@ -13,7 +14,11 @@ const Header: React.FC = () => (
   </header>
 );
 
-const Loader: React.FC = () => {
+interface LoaderProps {
+  progress: TranslationProgress | null;
+  onCancel: () => void;
+}
+const Loader: React.FC<LoaderProps> = ({ progress, onCancel }) => {
   const [msgIndex, setMsgIndex] = useState(0);
   const messages = [
     "Analyzing Arabic text structure...",
@@ -31,13 +36,44 @@ const Loader: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
+  const isChunked = progress && progress.totalChunks > 1;
+  const pct = isChunked
+    ? Math.max(6, Math.round((progress.completedChunks / progress.totalChunks) * 100))
+    : 0;
+
   return (
-    <div className="flex flex-col items-center justify-center space-y-4 p-8 animate-in fade-in duration-500">
+    <div className="w-full max-w-md flex flex-col items-center justify-center space-y-4 p-8 animate-in fade-in duration-500">
       <div className="relative">
         <div className="w-16 h-16 border-4 border-blue-100 border-solid rounded-full"></div>
         <div className="absolute top-0 left-0 w-16 h-16 border-4 border-blue-600 border-t-transparent border-solid rounded-full animate-spin"></div>
       </div>
-      <p className="text-slate-600 font-medium transition-all duration-300">{messages[msgIndex]}</p>
+      <div className="text-center space-y-1">
+        <p className="text-slate-700 font-medium transition-all duration-300">
+          {isChunked
+            ? `Translating ${progress.totalParagraphs} paragraphs in ${progress.totalChunks} parallel sections...`
+            : messages[msgIndex]}
+        </p>
+        {isChunked && (
+          <p className="text-xs text-slate-500">
+            {progress.completedChunks} of {progress.totalChunks} sections complete
+          </p>
+        )}
+      </div>
+      {isChunked && (
+        <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-blue-600 rounded-full transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={onCancel}
+        className="text-xs font-medium text-slate-500 hover:text-slate-800 px-3 py-1 rounded border border-slate-200 hover:bg-slate-100 transition-colors"
+      >
+        Cancel
+      </button>
     </div>
   );
 };
@@ -271,10 +307,16 @@ const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<ErrorState | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [progress, setProgress] = useState<TranslationProgress | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const paragraphCount = arabicText.trim()
     ? arabicText.trim().split(/\r?\n\s*\r?\n+/).filter((p) => p.trim().length > 0).length
     : 0;
+
+  const handleCancel = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
 
   const handleTranslate = useCallback(async () => {
     if (!arabicText.trim()) {
@@ -289,23 +331,40 @@ const App: React.FC = () => {
       });
       return;
     }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setIsLoading(true);
     setError(null);
+    setProgress(null);
     setTranslationPairs([]);
 
     try {
-      const result = await translateAndAlignText(arabicText);
+      const result = await translateAndAlignText(arabicText, {
+        signal: controller.signal,
+        onProgress: setProgress,
+      });
       setTranslationPairs(result);
     } catch (err) {
       if (err instanceof TranslationError) {
-        setError({ message: err.message, details: err.details });
+        if (err.details.code === 'CANCELLED') {
+          setError(null);
+        } else {
+          setError({ message: err.message, details: err.details });
+        }
       } else {
         setError({
           message: err instanceof Error ? err.message : "An unknown error occurred.",
         });
       }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setIsLoading(false);
+      setProgress(null);
     }
   }, [arabicText]);
 
@@ -371,7 +430,7 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        {isLoading && <Loader />}
+        {isLoading && <Loader progress={progress} onCancel={handleCancel} />}
         
         {error && <ErrorNotice error={error} />}
 
