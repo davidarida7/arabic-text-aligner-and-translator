@@ -5,13 +5,21 @@ import type {
   TranslationPair,
 } from '../types';
 
-export {
+import {
   englishNumberToPhoneticArabic,
   ensureVerseQuotesAndAlignment,
   formatTransliterationItemNumber,
   normalizeArabicNumerals,
   replaceNumberedListsInTransliteration,
 } from './textFormatting';
+
+export {
+  englishNumberToPhoneticArabic,
+  ensureVerseQuotesAndAlignment,
+  formatTransliterationItemNumber,
+  normalizeArabicNumerals,
+  replaceNumberedListsInTransliteration,
+};
 
 export class TranslationError extends Error {
   details: TranslationErrorDetails;
@@ -78,17 +86,26 @@ export const translateAndAlignText = async (text: string): Promise<TranslationPa
       });
     }
 
+    const isMissingEndpoint = response.status === 404;
     const isTimeout = response.status === 504 || response.status === 502;
     throw new TranslationError({
       category: isTimeout ? 'network' : 'server',
-      categoryLabel: isTimeout ? 'Timeout / Gateway Issue' : 'Server Issue',
+      categoryLabel: isMissingEndpoint
+        ? 'Missing API Route'
+        : isTimeout
+          ? 'Timeout / Gateway Issue'
+          : 'Server Issue',
       code: `HTTP_${response.status}`,
-      summary: isTimeout
-        ? `The translation request timed out or lost connection to the server (HTTP ${response.status}).`
-        : `The translation server returned an unexpected error (HTTP ${response.status}).`,
-      hint: isTimeout
-        ? `Your input is ${inputChars.toLocaleString()} characters (${inputParagraphs} paragraphs). Longer passages can time out—try splitting the text into smaller sections.`
-        : 'This appears to be a server issue rather than an issue with your input text. Please try again in a moment.',
+      summary: isMissingEndpoint
+        ? 'The translation API route (/api/translate) was not found on this deployment (HTTP 404).'
+        : isTimeout
+          ? `The translation request timed out or lost connection to the server (HTTP ${response.status}).`
+          : `The translation server returned an unexpected error (HTTP ${response.status}).`,
+      hint: isMissingEndpoint
+        ? 'This host is serving only the static frontend without the /api/translate backend route. Redeploy with the latest changes (including api/translate.ts) and ensure GEMINI_API_KEY is set in your hosting environment variables.'
+        : isTimeout
+          ? `Your input is ${inputChars.toLocaleString()} characters (${inputParagraphs} paragraphs). Longer passages can time out—try splitting the text into smaller sections.`
+          : 'This appears to be a server issue rather than an issue with your input text. Please try again in a moment.',
       httpStatus: response.status,
       elapsedMs: Date.now() - startedAt,
       inputChars,
@@ -113,5 +130,5 @@ export const translateAndAlignText = async (text: string): Promise<TranslationPa
     });
   }
 
-  return parsedBody.pairs;
+  return ensureVerseQuotesAndAlignment(parsedBody.pairs);
 };
